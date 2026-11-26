@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 
 from ai_engine.config import get_secret
 from ai_engine.model_loader import get_replicate_client
-from ai_engine.prompt_builder import STYLE_PROMPTS, build_prompt
+from ai_engine.prompt_builder import build_prompt
 
 CLOUDFLARE_MODEL_ID = "@cf/black-forest-labs/flux-2-klein-9b"
 REPLICATE_MODEL_VERSION = "435061a1b5a4c1e26740464bf786efdfa9cb3a3ac488595a2de23e143fdb0117"
@@ -26,6 +26,27 @@ def is_replicate_configured() -> bool:
     return bool(get_secret("REPLICATE_API_TOKEN"))
 
 
+def _parse_cloudflare_error(response: requests.Response) -> str:
+    status = response.status_code
+    try:
+        detail = response.json()
+    except Exception:
+        detail = response.text[:600]
+
+    if status in (401, 403):
+        return (
+            f"Cloudflare authentication failed ({status}). Verify CLOUDFLARE_API_TOKEN has "
+            f"'Workers AI: Read & Edit' permissions. Details: {detail}"
+        )
+    if status == 404:
+        return (
+            f"Cloudflare endpoint not found (404). Verify CLOUDFLARE_ACCOUNT_ID is correct. Details: {detail}"
+        )
+    if status == 429:
+        return f"Cloudflare rate limit exceeded (429). Please retry in a moment. Details: {detail}"
+    return f"Cloudflare API error ({status}): {detail}"
+
+
 def generate_cloudflare_image(
     sketch: Image.Image,
     prompt: str,
@@ -33,7 +54,7 @@ def generate_cloudflare_image(
     lighting: str = "Natural Daylight",
     camera_view: str = "Preserve Reference View",
     analysis: str = "",
-    guidance: float = 4.0,
+    guidance: float = 4.5,
     width: int = 1024,
     height: int = 1024,
 ) -> Image.Image:
@@ -44,7 +65,7 @@ def generate_cloudflare_image(
     if not account_id or not api_token:
         raise ValueError(
             "Cloudflare credentials (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN) "
-            "are missing from .env or secrets.toml."
+            "are missing from .env or .streamlit/secrets.toml."
         )
 
     endpoint = (
@@ -60,49 +81,19 @@ def generate_cloudflare_image(
     prepared.save(image_buffer, format="PNG")
     image_bytes = image_buffer.getvalue()
 
-    style_desc = STYLE_PROMPTS.get(style, STYLE_PROMPTS["Modern Minimalist"])
-
-    if analysis.strip() or lighting != "Natural Daylight" or camera_view != "Preserve Reference View":
-        full_prompt = build_prompt(
-            analysis=analysis,
-            style=style,
-            custom_prompt=prompt,
-            lighting=lighting,
-            camera_view=camera_view,
-        )
-    else:
-        full_prompt = f"""
-        Transform the supplied garden sketch or 3D viewport layout into a premium,
-        photorealistic landscape architecture visualization.
-
-        SELECTED STYLE:
-        {style_desc}
-
-        USER REQUIREMENTS:
-        {prompt.strip() if prompt.strip() else "Create a beautiful, professionally landscaped garden."}
-
-        REFERENCE IMAGE INSTRUCTIONS:
-        Use the uploaded reference image as the primary spatial guide.
-        Preserve its garden boundaries, overall composition,
-        pathways, pond or pool positions, bridges, seating areas,
-        buildings and visible structures.
-
-        Do not invent a completely different garden.
-        Do not remove major structures from the reference.
-        Add realistic materials, detailed healthy vegetation,
-        natural water, realistic grass and professional lighting.
-
-        VISUAL QUALITY:
-        High-end architectural landscape photography,
-        natural daylight, realistic shadows, balanced colors,
-        detailed textures and professional visualization.
-        """
+    full_prompt = build_prompt(
+        analysis=analysis,
+        style=style,
+        custom_prompt=prompt,
+        lighting=lighting,
+        camera_view=camera_view,
+    )
 
     data = {
         "prompt": full_prompt,
         "width": str(int(width)),
         "height": str(int(height)),
-        "guidance": str(guidance),
+        "guidance": str(float(guidance)),
     }
 
     files = {
@@ -117,31 +108,57 @@ def generate_cloudflare_image(
         "Authorization": f"Bearer {api_token}",
     }
 
-    response = requests.post(
-        endpoint,
-        headers=headers,
-        data=data,
-        files=files,
-        timeout=300,
-    )
+    try:
+        response = requests.post(
+            endpoint,
+            headers=headers,
+            data=data,
+            files=files,
+            timeout=300,
+        )
+    except requests.Timeout as exc:
+        raise RuntimeError("Cloudflare Workers AI request timed out after 300s.") from exc
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Failed to reach Cloudflare Workers AI: {exc}") from exc
 
     if response.status_code != 200:
-        try:
-            detail = response.json()
-        except Exception:
-            detail = response.text[:1000]
-        raise RuntimeError(f"Cloudflare API error ({response.status_code}): {detail}")
+        raise RuntimeError(_parse_cloudflare_error(response))
 
-    result = response.json()
+    content_type = (response.headers.get("content-type") or "").lower()
+
+    # Handle direct binary image responses (image/png, image/jpeg, image/webp)
+    if content_type.startswith("image/"):
+        if not response.content:
+            raise RuntimeError("Cloudflare returned an empty binary image response.")
+        try:
+            return Image.open(BytesIO(response.content)).convert("RGB")
+        except Exception as exc:
+            raise RuntimeError(f"Cloudflare returned unreadable image bytes: {exc}") from exc
+
+    # Standard Workers AI JSON response with base64 `result.image`
+    try:
+        result = response.json()
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Unexpected non-JSON response from Cloudflare ({content_type or 'unknown'}): "
+            f"{response.text[:400]}"
+        ) from exc
+
     if not result.get("success", True):
-        raise RuntimeError(str(result.get("errors", result)))
+        raise RuntimeError(f"Cloudflare Workers AI failure: {result.get('errors', result)}")
 
     image_data = result.get("result", {}).get("image")
-    if not image_data:
-        raise RuntimeError(f"No generated image returned. Response: {result}")
+    if not image_data or not isinstance(image_data, str):
+        raise RuntimeError(f"No generated image returned by Cloudflare. Response keys: {list(result.keys())}")
 
-    generated_bytes = base64.b64decode(image_data)
-    return Image.open(BytesIO(generated_bytes)).convert("RGB")
+    if image_data.startswith("data:image/") and "," in image_data:
+        image_data = image_data.split(",", 1)[1]
+
+    try:
+        generated_bytes = base64.b64decode(image_data)
+        return Image.open(BytesIO(generated_bytes)).convert("RGB")
+    except Exception as exc:
+        raise RuntimeError(f"Failed to decode generated image from Cloudflare: {exc}") from exc
 
 
 def generate_landscape(

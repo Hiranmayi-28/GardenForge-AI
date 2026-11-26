@@ -13,6 +13,7 @@ from ai_engine.prompt_builder import (
     LIGHTING_MODIFIERS,
     STYLE_PROMPTS,
     build_prompt,
+    summarize_scene_for_prompt,
 )
 from ai_engine.sketch_processor import (
     PROCESSING_METHODS,
@@ -137,3 +138,8 @@ def build_prompt_endpoint(payload: PromptBuildRequest):
         camera_view=payload.camera_view,
     )
     return {"prompt": prompt}
+
+
+@router.post("/scene-prompt")
+def summarize_scene_prompt_endpoint(scene: dict):
+    return {"prompt": summarize_scene_for_prompt(scene)}

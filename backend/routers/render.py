@@ -9,7 +9,7 @@ from PIL import Image
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from ai_engine.config import RENDERS_DIR, UPLOADS_DIR
+from ai_engine.config import RENDERS_DIR, UPLOADS_DIR, get_ai_diagnostics
 from ai_engine.image_generator import (
     generate_cloudflare_image,
     generate_landscape,
@@ -24,6 +24,12 @@ from backend.schemas import GenerationOut
 from database.models import DesignGeneration, Project, User
 
 router = APIRouter(prefix="/api", tags=["render-gallery"])
+
+
+@router.get("/ai/diagnostics")
+def get_diagnostics():
+    """Return safe, non-secret AI credential readiness & setup instructions."""
+    return get_ai_diagnostics()
 
 
 @router.get("/render/providers")

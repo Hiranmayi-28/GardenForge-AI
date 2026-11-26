@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Download,
   Loader2,
   Sparkles,
   Upload,
 } from 'lucide-react';
 import {
+  AIDiagnostics,
   api,
   dataUrlToBlob,
   Project,
@@ -40,9 +42,11 @@ export const AIRenderer: React.FC = () => {
     renderSourceMode,
     geminiAnalysis,
     generatedPrompt,
+    promptRevision,
     selectedStyle,
     selectedLighting,
     selectedCameraView,
+    activeScene,
     latestRender,
     setRenderSourceMode,
     setStyleSettings,
@@ -54,23 +58,25 @@ export const AIRenderer: React.FC = () => {
   const [samples, setSamples] = useState<SampleSketch[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [providers, setProviders] = useState<RenderProvider[]>([]);
+  const [diagnostics, setDiagnostics] = useState<AIDiagnostics | null>(null);
 
   const [title, setTitle] = useState('GardenForge HD Concept');
   const [prompt, setPrompt] = useState(generatedPrompt || '');
   const [provider, setProvider] = useState('cloudflare');
-  const [guidance, setGuidance] = useState(4.0);
+  const [guidance, setGuidance] = useState(4.5);
   const [projectId, setProjectId] = useState<number | ''>(activeProjectId || '');
 
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (generatedPrompt && !prompt) setPrompt(generatedPrompt);
-  }, [generatedPrompt, prompt]);
+    setPrompt(generatedPrompt || '');
+  }, [generatedPrompt, promptRevision]);
 
   useEffect(() => {
     api.getSampleSketches().then(setSamples).catch(() => {});
     api.listProjects().then(setProjects).catch(() => {});
+    api.getAIDiagnostics().then(setDiagnostics).catch(() => {});
     api
       .getRenderProviders()
       .then((res) => setProviders(res.providers))
@@ -151,6 +157,24 @@ export const AIRenderer: React.FC = () => {
           {error}
         </div>
       )}
+      {diagnostics &&
+        provider === 'cloudflare' &&
+        !diagnostics.services.cloudflare.configured && (
+          <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <span className="font-bold">Cloudflare Workers AI credentials missing:</span>{' '}
+              <span>
+                Missing{' '}
+                <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">
+                  {diagnostics.services.cloudflare.missing_vars.join(', ')}
+                </code>
+                . Add them to <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env</code>{' '}
+                (see <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env.example</code>) and restart the server to run FLUX.2 Klein 9B rendering.
+              </span>
+            </div>
+          </div>
+        )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Source & Controls */}
@@ -354,9 +378,25 @@ export const AIRenderer: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-ink-700">
-                Landscape Prompt
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-ink-700">
+                  Landscape Prompt
+                </label>
+                {activeScene.items.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      api
+                        .summarizeScenePrompt(activeScene)
+                        .then((r) => setPrompt(r.prompt))
+                        .catch(() => {});
+                    }}
+                    className="text-[11px] font-semibold text-forest-800 hover:underline"
+                  >
+                    Sync from 3D Scene
+                  </button>
+                )}
+              </div>
               <textarea
                 rows={4}
                 value={prompt}

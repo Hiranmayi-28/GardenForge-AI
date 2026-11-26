@@ -99,6 +99,34 @@ export interface RenderProvider {
   resolution: string;
 }
 
+export interface AIDiagnostics {
+  env_file_present: boolean;
+  secrets_toml_present: boolean;
+  missing_required: string[];
+  services: {
+    gemini: {
+      configured: boolean;
+      model: string;
+      source: string;
+      missing_vars: string[];
+    };
+    cloudflare: {
+      configured: boolean;
+      model: string;
+      sources: Record<string, string>;
+      missing_vars: string[];
+    };
+    replicate: {
+      configured: boolean;
+      model: string;
+      source: string;
+      optional?: boolean;
+      missing_vars: string[];
+    };
+  };
+  setup_instructions: string;
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const token = localStorage.getItem('gardenforge_token');
   const headers = new Headers(init?.headers);
@@ -200,6 +228,13 @@ export const api = {
     }),
 
   getRenderProviders: () => apiFetch<{ providers: RenderProvider[] }>('/api/render/providers'),
+  getAIDiagnostics: () => apiFetch<AIDiagnostics>('/api/ai/diagnostics'),
+  summarizeScenePrompt: (scene: GardenScene) =>
+    apiFetch<{ prompt: string }>('/api/sketch/scene-prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(scene),
+    }),
 
   generateRender: (payload: {
     file: Blob;

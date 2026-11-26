@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   Box,
   Download,
   Loader2,
@@ -9,7 +10,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
-import { api, dataUrlToBlob, SampleSketch, SceneItem } from '../api/client';
+import { AIDiagnostics, api, dataUrlToBlob, SampleSketch, SceneItem } from '../api/client';
 import { useStudioStore } from '../store/studioStore';
 
 const METHODS = ['Pencil Sketch', 'Edge Detection', 'Grayscale', 'Clean Line Art'];
@@ -40,6 +41,7 @@ export const SketchStudio: React.FC = () => {
   } = useStudioStore();
 
   const [samples, setSamples] = useState<SampleSketch[]>([]);
+  const [diagnostics, setDiagnostics] = useState<AIDiagnostics | null>(null);
   const [imageFile, setImageFile] = useState<Blob | null>(null);
   const [meta, setMeta] = useState<{ width: number; height: number; sizeKb: string } | null>(
     null
@@ -59,6 +61,7 @@ export const SketchStudio: React.FC = () => {
 
   useEffect(() => {
     api.getSampleSketches().then(setSamples).catch(() => {});
+    api.getAIDiagnostics().then(setDiagnostics).catch(() => {});
   }, []);
 
   const loadBlobAsSketch = (blob: Blob, filename: string, styleHint?: string) => {
@@ -168,6 +171,9 @@ export const SketchStudio: React.FC = () => {
         rotationY: Number(item.rotationY ?? 0),
         scale: Number(item.scale ?? 1),
       }));
+      if (res.scene.recommendedStyle) {
+        setStyleSettings({ selectedStyle: res.scene.recommendedStyle });
+      }
       setActiveScene({
         lotWidth: Number(res.scene.lotWidth ?? 20),
         lotDepth: Number(res.scene.lotDepth ?? 20),
@@ -222,6 +228,19 @@ export const SketchStudio: React.FC = () => {
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
+        </div>
+      )}
+      {diagnostics && !diagnostics.services.gemini.configured && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div>
+            <span className="font-bold">Gemini API key missing:</span>{' '}
+            <span>
+              Set <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">GEMINI_API_KEY</code> in{' '}
+              <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env</code> (see{' '}
+              <code className="rounded bg-amber-100 px-1 py-0.5 font-mono">.env.example</code>) and restart the server to enable Sketch Analysis and Sketch-to-3D extraction. OpenCV processing works offline.
+            </span>
+          </div>
         </div>
       )}
       {statusMsg && (

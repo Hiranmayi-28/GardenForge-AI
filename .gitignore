@@ -3,9 +3,14 @@ venv/
 .venv/
 __pycache__/
 .env
+.env.*
+!.env.example
 *.pyc
+.pytest_cache/
 .ipynb_checkpoints/
 .streamlit/secrets.toml
+*.db
+*.sqlite*
 gardenforge.db
 web/node_modules/
 web/dist/

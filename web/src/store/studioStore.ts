@@ -24,6 +24,7 @@ interface StudioState {
   sketchFilename: string;
   geminiAnalysis: string;
   generatedPrompt: string;
+  promptRevision: number;
   selectedStyle: string;
   selectedLighting: string;
   selectedCameraView: string;
@@ -46,7 +47,7 @@ interface StudioState {
     selectedLighting?: string;
     selectedCameraView?: string;
   }) => void;
-  setSnapshot3D: (dataUrl: string | null) => void;
+  setSnapshot3D: (dataUrl: string | null, scenePrompt?: string) => void;
   setRenderSourceMode: (mode: 'sketch' | 'processed' | '3d_snapshot') => void;
   setActiveScene: (scene: GardenScene) => void;
   updateSceneItems: (items: SceneItem[]) => void;
@@ -93,6 +94,7 @@ export const useStudioStore = create<StudioState>((set) => ({
   sketchFilename: 'garden_sketch.png',
   geminiAnalysis: '',
   generatedPrompt: '',
+  promptRevision: 0,
   selectedStyle: 'Luxury Contemporary',
   selectedLighting: 'Natural Daylight',
   selectedCameraView: 'Preserve Reference View',
@@ -113,13 +115,21 @@ export const useStudioStore = create<StudioState>((set) => ({
     }));
   },
 
-  setSketchContext: (payload) => set((s) => ({ ...s, ...payload })),
+  setSketchContext: (payload) =>
+    set((s) => ({
+      ...s,
+      ...payload,
+      promptRevision:
+        payload.generatedPrompt !== undefined ? s.promptRevision + 1 : s.promptRevision,
+    })),
   setStyleSettings: (payload) => set((s) => ({ ...s, ...payload })),
-  setSnapshot3D: (dataUrl) =>
-    set({
+  setSnapshot3D: (dataUrl, scenePrompt) =>
+    set((s) => ({
       snapshot3DDataUrl: dataUrl,
       renderSourceMode: dataUrl ? '3d_snapshot' : 'sketch',
-    }),
+      generatedPrompt: scenePrompt !== undefined ? scenePrompt : s.generatedPrompt,
+      promptRevision: scenePrompt !== undefined ? s.promptRevision + 1 : s.promptRevision,
+    })),
   setRenderSourceMode: (mode) => set({ renderSourceMode: mode }),
   setActiveScene: (scene) => set({ activeScene: scene }),
   updateSceneItems: (items) =>

@@ -424,7 +424,17 @@ export const GardenEditor3D: React.FC = () => {
         const dataUrl = captureCanvasDataUrl();
         setShowGrid(prevGrid);
         if (!dataUrl) return;
-        setSnapshot3D(dataUrl);
+        const summaryNames = Array.from(
+          new Set(activeScene.items.map((i) => i.label))
+        ).slice(0, 10);
+        const tod =
+          activeScene.sunElevation < 15
+            ? 'soft twilight lighting'
+            : activeScene.sunElevation < 32
+            ? 'warm golden hour sunlight'
+            : 'natural daylight';
+        const scenePrompt = `Photorealistic residential landscape architecture render matching this exact 3D view with ${summaryNames.join(', ')} under ${tod}.`;
+        setSnapshot3D(dataUrl, scenePrompt);
         navigate('/ai-renderer');
       });
     });
