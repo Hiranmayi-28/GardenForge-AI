@@ -31,11 +31,27 @@ import {
   GROUND_COLORS,
 } from '../components/three/GardenCatalog';
 import { AssetThumbnail } from '../components/three/AssetThumbnail';
-import { Environment3D } from '../components/three/Environment3D';
+import { Environment3D, RenderQuality } from '../components/three/Environment3D';
 import { ProceduralGardenAsset } from '../components/three/ProceduralGardenAssets';
 
 type TransformMode = 'translate' | 'rotate' | 'scale';
-type CameraPreset = 'iso' | 'top' | 'eye';
+type CameraPreset = 'iso' | 'eye' | 'aerial' | 'garden' | 'poolside' | 'front' | 'top';
+
+const CAMERA_PRESETS: Array<{
+  id: CameraPreset;
+  label: string;
+  pos: [number, number, number];
+  target: [number, number, number];
+  aiFraming: string;
+}> = [
+  { id: 'iso', label: '3/4 Property', pos: [16, 11, 17], target: [0, 1.0, 0], aiFraming: 'Isometric Courtyard' },
+  { id: 'eye', label: 'Eye-Level', pos: [0, 1.85, 13.8], target: [0, 1.5, -3], aiFraming: 'Eye-Level Perspective' },
+  { id: 'aerial', label: 'Aerial', pos: [22, 20, 22], target: [0, 0.5, 1], aiFraming: 'Isometric Courtyard' },
+  { id: 'garden', label: 'Garden', pos: [-6.5, 1.8, 8.2], target: [1.5, 1.2, -3.5], aiFraming: 'Eye-Level Perspective' },
+  { id: 'poolside', label: 'Poolside', pos: [2.4, 1.55, 7.2], target: [4.8, 0.7, -2.5], aiFraming: 'Eye-Level Perspective' },
+  { id: 'front', label: 'Front Elevation', pos: [0, 3.2, 25], target: [0, 1.8, -2], aiFraming: 'Eye-Level Perspective' },
+  { id: 'top', label: 'Top Plan', pos: [0, 30, 0.01], target: [0, 0, 0], aiFraming: 'Top-Down Site Plan' },
+];
 
 const CameraRig: React.FC<{
   preset: CameraPreset;
@@ -45,16 +61,9 @@ const CameraRig: React.FC<{
   const { camera } = useThree();
 
   useEffect(() => {
-    if (preset === 'top') {
-      camera.position.set(0, 27, 0.01);
-      orbitRef.current?.target.set(0, 0, 0);
-    } else if (preset === 'eye') {
-      camera.position.set(0, 2.4, 13.5);
-      orbitRef.current?.target.set(0, 1.35, -2.5);
-    } else {
-      camera.position.set(14.5, 10.5, 15.5);
-      orbitRef.current?.target.set(0, 0.6, 0);
-    }
+    const cfg = CAMERA_PRESETS.find((c) => c.id === preset) || CAMERA_PRESETS[0];
+    camera.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+    orbitRef.current?.target.set(cfg.target[0], cfg.target[1], cfg.target[2]);
     orbitRef.current?.update();
   }, [preset, presetTick, camera, orbitRef]);
 
@@ -104,6 +113,7 @@ const SceneItemNode: React.FC<{
 
 const SceneContent: React.FC<{
   scene: GardenScene;
+  quality: RenderQuality;
   selectedId: string | null;
   transformMode: TransformMode;
   snapGrid: boolean;
@@ -114,6 +124,7 @@ const SceneContent: React.FC<{
   presetTick: number;
 }> = ({
   scene,
+  quality,
   selectedId,
   transformMode,
   snapGrid,
@@ -184,7 +195,7 @@ const SceneContent: React.FC<{
 
   return (
     <>
-      <Environment3D scene={scene} onDeselect={handleSafeDeselect} />
+      <Environment3D scene={scene} quality={quality} onDeselect={handleSafeDeselect} />
 
       <CameraRig preset={preset} presetTick={presetTick} orbitRef={orbitRef} />
       <OrbitControls
@@ -193,9 +204,9 @@ const SceneContent: React.FC<{
         makeDefault
         enableDamping
         dampingFactor={0.06}
-        maxPolarAngle={Math.PI / 2 - 0.04}
-        minDistance={4.5}
-        maxDistance={46}
+        maxPolarAngle={Math.PI / 2 - 0.03}
+        minDistance={4}
+        maxDistance={58}
       />
 
       {showGrid && (
@@ -264,8 +275,10 @@ export const GardenEditor3D: React.FC = () => {
     activeProjectId,
     activeProjectTitle,
     activeScene,
+    selectedStyle,
     setActiveProject,
     setActiveScene,
+    setStyleSettings,
     setSnapshot3D,
   } = useStudioStore();
 
@@ -274,6 +287,7 @@ export const GardenEditor3D: React.FC = () => {
   const [transformMode, setTransformMode] = useState<TransformMode>('translate');
   const [snapGrid, setSnapGrid] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
+  const [quality, setQuality] = useState<RenderQuality>('ultra');
   const [preset, setPreset] = useState<CameraPreset>('iso');
   const [presetTick, setPresetTick] = useState(0);
   const [activeCategory, setActiveCategory] = useState<
@@ -296,7 +310,10 @@ export const GardenEditor3D: React.FC = () => {
         .then((proj) => {
           setActiveProject(proj.id, proj.title, proj.scene_json);
         })
-        .catch(() => {});
+        .catch(() => {
+          // Clear stale project ID (e.g. from another DB instance) so Save creates cleanly
+          setActiveProject(null, 'Untitled Garden Concept');
+        });
     }
   }, []);
 
@@ -393,9 +410,22 @@ export const GardenEditor3D: React.FC = () => {
       setSaving(true);
       const thumb = captureCanvasDataUrl();
       if (activeProjectId) {
-        const saved = await api.saveProjectScene(activeProjectId, activeScene, thumb);
-        setActiveProject(saved.id, saved.title, saved.scene_json);
-        setToast(`Saved "${saved.title}" 3D scene.`);
+        try {
+          const saved = await api.saveProjectScene(activeProjectId, activeScene, thumb);
+          setActiveProject(saved.id, saved.title, saved.scene_json);
+          setToast(`Saved "${saved.title}" 3D scene.`);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message.toLowerCase() : '';
+          if (!msg.includes('not found')) throw err;
+          const created = await api.createProject({
+            title: activeProjectTitle || 'Custom 3D Garden',
+            style: 'Luxury Contemporary',
+            scene_json: activeScene,
+          });
+          const saved = await api.saveProjectScene(created.id, activeScene, thumb);
+          setActiveProject(saved.id, saved.title, saved.scene_json);
+          setToast(`Created & saved project "${saved.title}".`);
+        }
       } else {
         const created = await api.createProject({
           title: activeProjectTitle || 'Custom 3D Garden',
@@ -426,14 +456,20 @@ export const GardenEditor3D: React.FC = () => {
         if (!dataUrl) return;
         const summaryNames = Array.from(
           new Set(activeScene.items.map((i) => i.label))
-        ).slice(0, 10);
+        ).slice(0, 12);
+        const camCfg = CAMERA_PRESETS.find((c) => c.id === preset) || CAMERA_PRESETS[0];
+        const groundLabel = GROUND_COLORS[activeScene.groundStyle]?.label || 'Lush Lawn Turf';
         const tod =
           activeScene.sunElevation < 15
-            ? 'soft twilight lighting'
+            ? 'Soft Twilight'
             : activeScene.sunElevation < 32
-            ? 'warm golden hour sunlight'
-            : 'natural daylight';
-        const scenePrompt = `Photorealistic residential landscape architecture render matching this exact 3D view with ${summaryNames.join(', ')} under ${tod}.`;
+            ? 'Golden Hour'
+            : 'Natural Daylight';
+        setStyleSettings({
+          selectedLighting: tod,
+          selectedCameraView: camCfg.aiFraming,
+        });
+        const scenePrompt = `Photorealistic ${selectedStyle} residential architectural visualization (${camCfg.label} view) featuring ${summaryNames.join(', ')} on ${groundLabel}, natural timber, travertine stone, reflective pool water, and mature layered foliage under ${tod.toLowerCase()}.`;
         setSnapshot3D(dataUrl, scenePrompt);
         navigate('/ai-renderer');
       });
@@ -541,31 +577,37 @@ export const GardenEditor3D: React.FC = () => {
           </button>
 
           {/* Camera Presets */}
-          <div className="hidden items-center gap-1 rounded-xl bg-cream-100 p-1 xl:flex">
-            {(
-              [
-                { id: 'iso', label: '3D Iso' },
-                { id: 'top', label: 'Top Plan' },
-                { id: 'eye', label: 'Eye Level' },
-              ] as const
-            ).map((cam) => (
-              <button
-                key={cam.id}
-                type="button"
-                onClick={() => {
-                  setPreset(cam.id);
-                  setPresetTick((t) => t + 1);
-                }}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                  preset === cam.id
-                    ? 'bg-white text-forest-900 shadow-sm'
-                    : 'text-ink-700 hover:bg-white/60'
-                }`}
-              >
-                <Eye className="h-3 w-3" /> {cam.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-1.5 rounded-xl bg-cream-100 px-2 py-1">
+            <Eye className="h-3.5 w-3.5 text-forest-800" />
+            <select
+              aria-label="Camera preset"
+              value={preset}
+              onChange={(e) => {
+                setPreset(e.target.value as CameraPreset);
+                setPresetTick((t) => t + 1);
+              }}
+              className="bg-transparent text-xs font-semibold text-forest-900 focus:outline-none"
+            >
+              {CAMERA_PRESETS.map((cam) => (
+                <option key={cam.id} value={cam.id}>
+                  View: {cam.label}
+                </option>
+              ))}
+            </select>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setQuality(quality === 'ultra' ? 'balanced' : 'ultra')}
+            title="Toggle rendering quality vs performance"
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+              quality === 'ultra'
+                ? 'border-brass-500/60 bg-brass-500/15 text-forest-900'
+                : 'border-cream-200 text-ink-500 hover:bg-cream-50'
+            }`}
+          >
+            Quality: {quality === 'ultra' ? 'Ultra' : 'Balanced'}
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -664,20 +706,21 @@ export const GardenEditor3D: React.FC = () => {
         <div className="relative h-[440px] overflow-hidden rounded-2xl border border-cream-200 bg-forest-950 shadow-inner lg:col-span-6 lg:h-auto lg:min-h-[460px]">
           <Canvas
             shadows="soft"
-            dpr={[1, 2]}
+            dpr={[1, quality === 'ultra' ? 2 : 1.25]}
             gl={{
               preserveDrawingBuffer: true,
               antialias: true,
               toneMapping: THREE.ACESFilmicToneMapping,
               toneMappingExposure: 1.05,
             }}
-            camera={{ position: [14.5, 10.5, 15.5], fov: 40, near: 0.2, far: 300 }}
+            camera={{ position: [16, 11, 17], fov: 38, near: 0.2, far: 320 }}
             onCreated={({ gl }) => {
               canvasDomRef.current = gl.domElement;
             }}
           >
             <SceneContent
               scene={activeScene}
+              quality={quality}
               selectedId={selectedId}
               transformMode={transformMode}
               snapGrid={snapGrid}
@@ -689,13 +732,15 @@ export const GardenEditor3D: React.FC = () => {
             />
           </Canvas>
 
-          {/* Floating Viewport Camera Pill for quick access on smaller screens */}
-          <div className="absolute right-3 top-3 flex items-center gap-1 rounded-xl bg-forest-950/75 p-1 backdrop-blur xl:hidden">
+          {/* Floating Quick Camera Pills */}
+          <div className="absolute right-3 top-3 flex flex-wrap items-center gap-1 rounded-xl bg-forest-950/75 p-1 backdrop-blur">
             {(
               [
-                { id: 'iso', label: 'Iso' },
-                { id: 'top', label: 'Plan' },
+                { id: 'iso', label: '3/4' },
                 { id: 'eye', label: 'Eye' },
+                { id: 'poolside', label: 'Pool' },
+                { id: 'aerial', label: 'Aerial' },
+                { id: 'top', label: 'Plan' },
               ] as const
             ).map((cam) => (
               <button
