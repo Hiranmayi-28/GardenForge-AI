@@ -1,0 +1,13 @@
+
+venv/
+.venv/
+__pycache__/
+.env
+*.pyc
+.ipynb_checkpoints/
+.streamlit/secrets.toml
+gardenforge.db
+web/node_modules/
+web/dist/
+generated_designs/uploads/*
+generated_designs/renders/*
